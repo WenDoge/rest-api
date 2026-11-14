@@ -8,6 +8,7 @@ import (
 	"github.com/WenDoge/rest-api/internal/middleware"
 	"github.com/WenDoge/rest-api/internal/models"
 	"github.com/WenDoge/rest-api/internal/repository"
+	"github.com/WenDoge/rest-api/internal/response"
 	"github.com/gin-gonic/gin"
 )
 
@@ -52,14 +53,14 @@ func NewUserHandler(users UserRepository, cfg *config.Config) *UserHandler {
 //	@Produce	json
 //	@Security	BearerAuth
 //	@Success	200	{object}	models.User
-//	@Failure	401	{object}	map[string]string
-//	@Failure	404	{object}	map[string]string
-//	@Failure	500	{object}	map[string]string
+//	@Failure	401	{object}	response.ErrorResponse
+//	@Failure	404	{object}	response.ErrorResponse
+//	@Failure	500	{object}	response.ErrorResponse
 //	@Router		/users/my [get]
 func (h *UserHandler) GetMe(c *gin.Context) {
 	userID := c.GetString(middleware.UserIDKey)
 	if userID == "" {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized request"})
+		response.Abort(c, http.StatusUnauthorized, "unauthorized request")
 		return
 	}
 
@@ -67,11 +68,11 @@ func (h *UserHandler) GetMe(c *gin.Context) {
 	if err != nil {
 
 		if errors.Is(err, repository.ErrUserNotFound) {
-			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "invalid credentials"})
+			response.Abort(c, http.StatusNotFound, "invalid credentials")
 			return
 		}
 
-		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "error to get user"})
+		response.Abort(c, http.StatusInternalServerError, "error to get user")
 		return
 	}
 
@@ -88,15 +89,15 @@ func (h *UserHandler) GetMe(c *gin.Context) {
 //	@Param		limit		query		int		false	"Размер страницы"	default(20)	minimum(1)	maximum(100)
 //	@Param		offset		query		int		false	"Смещение"			default(0)	minimum(0)
 //	@Success	200			{object}	handlers.ListUsersResponse
-//	@Failure	400			{object}	map[string]string
-//	@Failure	401			{object}	map[string]string
-//	@Failure	500			{object}	map[string]string
+//	@Failure	400			{object}	response.ErrorResponse
+//	@Failure	401			{object}	response.ErrorResponse
+//	@Failure	500			{object}	response.ErrorResponse
 //	@Router		/users [get]
 func (h *UserHandler) List(c *gin.Context) {
 	var query ListUsersQuery
 
 	if err := c.ShouldBindQuery(&query); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		response.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -117,9 +118,7 @@ func (h *UserHandler) List(c *gin.Context) {
 
 	users, total, err := h.users.List(c.Request.Context(), opts)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "internal server error",
-		})
+		response.Error(c, http.StatusInternalServerError, "internal server error")
 		return
 	}
 
@@ -141,24 +140,24 @@ func (h *UserHandler) List(c *gin.Context) {
 //	@Security		BearerAuth
 //	@Param			request	body		handlers.UpdateRequest	true	"Изменяемые поля"
 //	@Success		200		{object}	models.User
-//	@Failure		400		{object}	map[string]string
-//	@Failure		401		{object}	map[string]string
-//	@Failure		404		{object}	map[string]string
-//	@Failure		409		{object}	map[string]string
-//	@Failure		500		{object}	map[string]string
+//	@Failure		400		{object}	response.ErrorResponse
+//	@Failure		401		{object}	response.ErrorResponse
+//	@Failure		404		{object}	response.ErrorResponse
+//	@Failure		409		{object}	response.ErrorResponse
+//	@Failure		500		{object}	response.ErrorResponse
 //	@Router			/users/my [patch]
 func (h *UserHandler) Update(c *gin.Context) {
 	var request UpdateRequest
 
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		response.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
 
 	userID := c.GetString(middleware.UserIDKey)
 
 	if userID == "" {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized request"})
+		response.Abort(c, http.StatusUnauthorized, "unauthorized request")
 		return
 	}
 
@@ -170,22 +169,22 @@ func (h *UserHandler) Update(c *gin.Context) {
 	})
 
 	if errors.Is(err, repository.ErrUserNotFound) {
-		c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		response.Abort(c, http.StatusNotFound, "user not found")
 		return
 	}
 
 	if errors.Is(err, repository.ErrEmailExists) {
-		c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": "email already exists"})
+		response.Abort(c, http.StatusConflict, "email already exists")
 		return
 	}
 
 	if errors.Is(err, repository.ErrUserExists) {
-		c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": "username already exists"})
+		response.Abort(c, http.StatusConflict, "username already exists")
 		return
 	}
 
 	if err != nil {
-		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		response.Abort(c, http.StatusInternalServerError, "internal server error")
 		return
 	}
 
@@ -200,27 +199,27 @@ func (h *UserHandler) Update(c *gin.Context) {
 //	@Produce		json
 //	@Security		BearerAuth
 //	@Success		200	{object}	models.User
-//	@Failure		401	{object}	map[string]string
-//	@Failure		404	{object}	map[string]string
-//	@Failure		500	{object}	map[string]string
+//	@Failure		401	{object}	response.ErrorResponse
+//	@Failure		404	{object}	response.ErrorResponse
+//	@Failure		500	{object}	response.ErrorResponse
 //	@Router			/users/my [delete]
 func (h *UserHandler) Delete(c *gin.Context) {
 	userID := c.GetString(middleware.UserIDKey)
 
 	if userID == "" {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized request"})
+		response.Abort(c, http.StatusUnauthorized, "unauthorized request")
 		return
 	}
 
 	user, err := h.users.Delete(c.Request.Context(), userID)
 
 	if errors.Is(err, repository.ErrUserNotFound) {
-		c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		response.Abort(c, http.StatusNotFound, "user not found")
 		return
 	}
 
 	if err != nil {
-		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		response.Abort(c, http.StatusInternalServerError, "internal server error")
 		return
 	}
 

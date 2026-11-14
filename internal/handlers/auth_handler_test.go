@@ -24,6 +24,7 @@ func TestLogin(t *testing.T) {
 		body       string
 		users      *mockUserRepo
 		wantStatus int
+		wantCalled string
 	}{
 		{
 			name:       "invalid json",
@@ -32,22 +33,52 @@ func TestLogin(t *testing.T) {
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name:       "user not found",
-			body:       `{"email":"user@example.com","password":"secret"}`,
+			name:       "empty login",
+			body:       `{"login":"","password":"secret"}`,
+			users:      &mockUserRepo{},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "user not found by email",
+			body:       `{"login":"user@example.com","password":"secret"}`,
 			users:      &mockUserRepo{err: repository.ErrUserNotFound},
 			wantStatus: http.StatusUnauthorized,
+			wantCalled: "email",
 		},
 		{
-			name:       "wrong password",
-			body:       `{"email":"user@example.com","password":"wrong"}`,
+			name:       "user not found by username",
+			body:       `{"login":"user123","password":"secret"}`,
+			users:      &mockUserRepo{err: repository.ErrUserNotFound},
+			wantStatus: http.StatusUnauthorized,
+			wantCalled: "username",
+		},
+		{
+			name:       "wrong password by email",
+			body:       `{"login":"user@example.com","password":"wrong"}`,
 			users:      &mockUserRepo{user: user},
 			wantStatus: http.StatusUnauthorized,
+			wantCalled: "email",
 		},
 		{
-			name:       "success",
-			body:       `{"email":"user@example.com","password":"secret"}`,
+			name:       "wrong password by username",
+			body:       `{"login":"user123","password":"wrong"}`,
+			users:      &mockUserRepo{user: user},
+			wantStatus: http.StatusUnauthorized,
+			wantCalled: "username",
+		},
+		{
+			name:       "success by email",
+			body:       `{"login":"user@example.com","password":"secret"}`,
 			users:      &mockUserRepo{user: user},
 			wantStatus: http.StatusOK,
+			wantCalled: "email",
+		},
+		{
+			name:       "success by username",
+			body:       `{"login":"user123","password":"secret"}`,
+			users:      &mockUserRepo{user: user},
+			wantStatus: http.StatusOK,
+			wantCalled: "username",
 		},
 	}
 
@@ -65,6 +96,10 @@ func TestLogin(t *testing.T) {
 
 			if tt.wantStatus == http.StatusOK && !strings.Contains(w.Body.String(), "access_token") {
 				t.Errorf("body has no access_token: %s", w.Body.String())
+			}
+
+			if tt.users.calledWith != tt.wantCalled {
+				t.Errorf("user called by %v, want %v", tt.users.calledWith, tt.wantCalled)
 			}
 		})
 	}

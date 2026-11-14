@@ -8,12 +8,22 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const refreshCookieName = "refresh_token"
-const refreshCookiePath = APIPrefix + "/auth"
+const (
+	refreshCookieName = "refresh_token"
+	refreshCookiePath = APIPrefix + "/auth"
+)
 
 func SetRefreshCookie(c *gin.Context, cfg *config.Config, tokens *auth.TokenPair) {
 	c.SetSameSite(http.SameSiteStrictMode)
-	c.SetCookie(refreshCookieName, tokens.RefreshToken, int(auth.RefreshTTL.Seconds()), refreshCookiePath, "", cfg.CookieSecure, true)
+	c.SetCookie(
+		refreshCookieName,
+		tokens.RefreshToken,
+		int(cfg.RefreshTTL.Seconds()),
+		refreshCookiePath,
+		"",
+		cfg.CookieSecure,
+		true,
+	)
 }
 
 func ClearRefreshCookie(c *gin.Context, cfg *config.Config) {

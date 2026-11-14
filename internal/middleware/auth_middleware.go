@@ -7,6 +7,7 @@ import (
 
 	"github.com/WenDoge/rest-api/internal/auth"
 	"github.com/WenDoge/rest-api/internal/config"
+	"github.com/WenDoge/rest-api/internal/response"
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v4"
 )
@@ -19,14 +20,14 @@ func AuthMiddleware(cfg *config.Config) gin.HandlerFunc {
 		authHeader := c.GetHeader("Authorization")
 
 		if authHeader == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "auth header required"})
+			response.Abort(c, http.StatusUnauthorized, "auth header required")
 			return
 		}
 
 		tokenString := strings.TrimPrefix(authHeader, "Bearer ")
 
 		if tokenString == "" || tokenString == authHeader {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid auth header"})
+			response.Abort(c, http.StatusUnauthorized, "invalid auth header")
 			return
 		}
 
@@ -34,29 +35,29 @@ func AuthMiddleware(cfg *config.Config) gin.HandlerFunc {
 
 		if err != nil || !token.Valid {
 			if errors.Is(err, jwt.ErrTokenExpired) {
-				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "token expired"})
+				response.Abort(c, http.StatusUnauthorized, "token expired")
 				return
 			}
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token:"})
+			response.Abort(c, http.StatusUnauthorized, "invalid token:")
 			return
 		}
 
 		claims, ok := token.Claims.(jwt.MapClaims)
 
 		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token payload"})
+			response.Abort(c, http.StatusUnauthorized, "invalid token payload")
 			return
 		}
 
 		if claims["type"] != "access" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token type"})
+			response.Abort(c, http.StatusUnauthorized, "invalid token type")
 			return
 		}
 
 		userID, ok := claims[UserIDKey].(string)
 
 		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token payload"})
+			response.Abort(c, http.StatusUnauthorized, "invalid token payload")
 			return
 		}
 

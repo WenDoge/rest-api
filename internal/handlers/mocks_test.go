@@ -19,12 +19,19 @@ func TestMain(m *testing.M) {
 }
 
 type mockUserRepo struct {
-	user  *models.User
-	users []models.User
-	err   error
+	user       *models.User
+	users      []models.User
+	err        error
+	calledWith string
 }
 
 func (m *mockUserRepo) GetByEmail(ctx context.Context, email string) (*models.User, error) {
+	m.calledWith = "email"
+	return m.user, m.err
+}
+
+func (m *mockUserRepo) GetByUsername(ctx context.Context, username string) (*models.User, error) {
+	m.calledWith = "username"
 	return m.user, m.err
 }
 

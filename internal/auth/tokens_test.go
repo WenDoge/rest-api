@@ -10,8 +10,16 @@ import (
 	"github.com/golang-jwt/jwt/v4"
 )
 
+func testConfig(secret string) *config.Config {
+	return &config.Config{
+		JWTSecret:  secret,
+		AccessTTL:  15 * time.Minute,
+		RefreshTTL: time.Hour,
+	}
+}
+
 func TestGenerateTokens(t *testing.T) {
-	cfg := &config.Config{JWTSecret: "test-secret"}
+	cfg := testConfig("test-secret")
 	user := &models.User{ID: "userID", Email: "email@email.com"}
 
 	tokens, err := GenerateTokens(cfg, user)
@@ -77,8 +85,8 @@ func TestGenerateTokens(t *testing.T) {
 }
 
 func TestParseJWT(t *testing.T) {
-	cfg := &config.Config{JWTSecret: "test-secret"}
-	otherCfg := &config.Config{JWTSecret: "other-secret"}
+	cfg := testConfig("test-secret")
+	otherCfg := testConfig("other-secret")
 
 	unexpired := time.Now().Add(time.Hour).Unix()
 	expired := time.Now().Add(-time.Minute).Unix()

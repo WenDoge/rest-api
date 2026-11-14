@@ -2,13 +2,16 @@ package handlers
 
 import (
 	"errors"
+	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/WenDoge/rest-api/internal/auth"
 	"github.com/WenDoge/rest-api/internal/config"
 	"github.com/WenDoge/rest-api/internal/models"
 	"github.com/WenDoge/rest-api/internal/repository"
+	"github.com/WenDoge/rest-api/internal/response"
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v4"
 	"golang.org/x/crypto/bcrypt"
@@ -21,11 +24,11 @@ type AuthHandler struct {
 }
 
 type LoginRequest struct {
-	Email    string `json:"email"    binding:"required"`
+	Login    string `json:"login"    binding:"required"`
 	Password string `json:"password" binding:"required"`
 }
 type RegisterRequest struct {
-	Username    string `json:"username"    binding:"required,min=3,max=255"`
+	Username    string `json:"username"    binding:"required,min=3,max=255,excludesall=@"`
 	Password    string `json:"password"    binding:"required,min=6,max=50"`
 	Email       string `json:"email"       binding:"required,email,max=255"`
 	Description string `json:"description" binding:"max=1000"`
@@ -58,37 +61,45 @@ func NewAuthHandler(users UserRepository, tokens TokenRepository, cfg *config.Co
 //	@Produce	json
 //	@Param		request	body		handlers.LoginRequest	true	"Данные аутентификации"
 //	@Success	200		{object}	handlers.AuthResponse
-//	@Failure	400		{object}	map[string]string
-//	@Failure	401		{object}	map[string]string
-//	@Failure	500		{object}	map[string]string
+//	@Failure	400		{object}	response.ErrorResponse
+//	@Failure	401		{object}	response.ErrorResponse
+//	@Failure	500		{object}	response.ErrorResponse
 //	@Router		/auth/login [post]
 func (h *AuthHandler) Login(c *gin.Context) {
 	var loginRequest LoginRequest
 
 	if err := c.ShouldBindJSON(&loginRequest); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		response.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	user, err := h.users.GetByEmail(c.Request.Context(), loginRequest.Email)
+
+	var user *models.User
+	var err error
+
+	if strings.Contains(loginRequest.Login, "@") {
+		user, err = h.users.GetByEmail(c.Request.Context(), loginRequest.Login)
+	} else {
+		user, err = h.users.GetByUsername(c.Request.Context(), loginRequest.Login)
+	}
 	if err != nil {
 		if errors.Is(err, repository.ErrUserNotFound) {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
+			response.Error(c, http.StatusUnauthorized, "invalid credentials")
 			return
 		}
 
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		response.Error(c, http.StatusInternalServerError, "internal server error")
 		return
 	}
 
 	err = bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(loginRequest.Password))
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
+		response.Error(c, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
 
 	authTokens, err := h.generateAndSetTokens(c, user)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "generate tokens error"})
+		response.Error(c, http.StatusInternalServerError, "generate tokens error")
 		return
 	}
 
@@ -103,21 +114,22 @@ func (h *AuthHandler) Login(c *gin.Context) {
 //	@Produce	json
 //	@Param		request	body		handlers.RegisterRequest	true	"Данные регистрации"
 //	@Success	201		{object}	handlers.RegisterResponse
-//	@Failure	400		{object}	map[string]string
-//	@Failure	409		{object}	map[string]string
-//	@Failure	500		{object}	map[string]string
+//	@Failure	400		{object}	response.ErrorResponse
+//	@Failure	409		{object}	response.ErrorResponse
+//	@Failure	500		{object}	response.ErrorResponse
 //	@Router		/auth/register [post]
 func (h *AuthHandler) Register(c *gin.Context) {
 	var request RegisterRequest
 
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "error binding json"})
+		response.Error(c, http.StatusBadRequest, "error binding json")
 		return
 	}
 
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(request.Password), bcrypt.DefaultCost)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password" + err.Error()})
+		log.Printf("register: hash password: %v", err)
+		response.Error(c, http.StatusInternalServerError, "internal server error")
 		return
 	}
 
@@ -132,21 +144,21 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	createdUser, err := h.users.Create(c.Request.Context(), user)
 	if err != nil {
 		if errors.Is(err, repository.ErrUserExists) {
-			c.JSON(http.StatusConflict, gin.H{"error": "user already exists"})
+			response.Error(c, http.StatusConflict, "user already exists")
 			return
 		}
 
 		if errors.Is(err, repository.ErrEmailExists) {
-			c.JSON(http.StatusConflict, gin.H{"error": "email already exists"})
+			response.Error(c, http.StatusConflict, "email already exists")
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		response.Error(c, http.StatusInternalServerError, "internal server error")
 		return
 	}
 
 	authTokens, err := h.generateAndSetTokens(c, createdUser)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "generate tokens error"})
+		response.Error(c, http.StatusInternalServerError, "generate tokens error")
 		return
 	}
 
@@ -183,14 +195,14 @@ func (h *AuthHandler) generateAndSetTokens(c *gin.Context, user *models.User) (*
 //
 //	@Description	Refresh-токен берётся из httpOnly-cookie "refresh_token"
 //
-//	@Failure		401	{object}	map[string]string
-//	@Failure		404	{object}	map[string]string
-//	@Failure		500	{object}	map[string]string
+//	@Failure		401	{object}	response.ErrorResponse
+//	@Failure		404	{object}	response.ErrorResponse
+//	@Failure		500	{object}	response.ErrorResponse
 //	@Router			/auth/refresh [post]
 func (h *AuthHandler) Refresh(c *gin.Context) {
 	refreshTokenString, err := c.Cookie("refresh_token")
 	if err != nil {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "refresh_token not found"})
+		response.Abort(c, http.StatusUnauthorized, "refresh_token not found")
 		return
 	}
 
@@ -198,29 +210,29 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 
 	if err != nil || !parsedToken.Valid {
 		if errors.Is(err, jwt.ErrTokenExpired) {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "token expired"})
+			response.Abort(c, http.StatusUnauthorized, "token expired")
 			return
 		}
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+		response.Abort(c, http.StatusUnauthorized, "invalid token")
 		return
 	}
 
 	claims, ok := parsedToken.Claims.(jwt.MapClaims)
 
 	if !ok {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token payload"})
+		response.Abort(c, http.StatusUnauthorized, "invalid token payload")
 		return
 	}
 
 	if claims["type"] != "refresh" {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token type"})
+		response.Abort(c, http.StatusUnauthorized, "invalid token type")
 		return
 	}
 
 	userID, ok := claims["user_id"].(string)
 
 	if !ok {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token payload"})
+		response.Abort(c, http.StatusUnauthorized, "invalid token payload")
 		return
 	}
 
@@ -228,17 +240,17 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 	if err != nil {
 
 		if errors.Is(err, repository.ErrUserNotFound) {
-			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "invalid credentials"})
+			response.Abort(c, http.StatusNotFound, "invalid credentials")
 			return
 		}
 
-		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		response.Abort(c, http.StatusInternalServerError, "internal server error")
 		return
 	}
 
 	tokens, err := auth.GenerateTokens(h.cfg, user)
 	if err != nil {
-		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "error generating tokens"})
+		response.Abort(c, http.StatusInternalServerError, "error generating tokens")
 		return
 	}
 
@@ -252,12 +264,12 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 
 	if errors.Is(err, repository.ErrTokenNotFound) {
 		ClearRefreshCookie(c, h.cfg)
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "refresh token revoked"})
+		response.Abort(c, http.StatusUnauthorized, "refresh token revoked")
 		return
 	}
 
 	if err != nil {
-		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "error rotating token"})
+		response.Abort(c, http.StatusInternalServerError, "error rotating token")
 		return
 	}
 
@@ -275,19 +287,19 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 //	@Description	Refresh-токен берётся из httpOnly-cookie "refresh_token"
 //	@Success		204	"No Content"
 //
-//	@Failure		401	{object}	map[string]string
-//	@Failure		500	{object}	map[string]string
+//	@Failure		401	{object}	response.ErrorResponse
+//	@Failure		500	{object}	response.ErrorResponse
 //	@Router			/auth/logout [post]
 func (h *AuthHandler) Logout(c *gin.Context) {
 	refreshTokenString, err := c.Cookie("refresh_token")
 	if err != nil {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "refresh_token not found"})
+		response.Abort(c, http.StatusUnauthorized, "refresh_token not found")
 		return
 	}
 
 	err = h.tokens.Delete(c.Request.Context(), auth.HashToken(refreshTokenString))
 	if err != nil && !errors.Is(err, repository.ErrTokenNotFound) {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		response.Error(c, http.StatusInternalServerError, "internal server error")
 		return
 	}
 

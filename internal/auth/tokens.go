@@ -19,14 +19,9 @@ type TokenPair struct {
 	RefreshExpiresAt time.Time `json:"-"`
 }
 
-const (
-	AccessTTL  = 15 * time.Minute
-	RefreshTTL = 7 * 24 * time.Hour
-)
-
 func GenerateTokens(cfg *config.Config, user *models.User) (*TokenPair, error) {
-	accessExpiresAt := time.Now().Add(AccessTTL)
-	refreshExpiresAt := time.Now().Add(RefreshTTL)
+	accessExpiresAt := time.Now().Add(cfg.AccessTTL)
+	refreshExpiresAt := time.Now().Add(cfg.RefreshTTL)
 
 	accessClaims := jwt.MapClaims{
 		"jti":     uuid.NewString(),

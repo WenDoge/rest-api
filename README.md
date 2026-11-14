@@ -5,8 +5,9 @@ REST API на Go для работы с пользователями: регис
 ## Быстрый старт
 
 1. создать .env по шаблону .env.example
+2. (обязательно сгенерировать JWTSecure токен в .env)
 
-2. docker compose up
+3. docker compose up
    go run ./cmd/api-server
 
 либо можно запускать через Task (`go install github.com/go-task/task/v3/cmd/task@latest`).

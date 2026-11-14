@@ -9,6 +9,7 @@ import (
 
 type UserRepository interface {
 	GetByEmail(ctx context.Context, email string) (*models.User, error)
+	GetByUsername(ctx context.Context, username string) (*models.User, error)
 	GetByID(ctx context.Context, id string) (*models.User, error)
 	List(ctx context.Context, opts repository.ListUsersOptions) (*[]models.User, int, error)
 	Create(ctx context.Context, user *models.User) (*models.User, error)
