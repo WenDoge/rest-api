@@ -60,10 +60,12 @@ func (m *mockUserRepo) Update(
 }
 
 type mockTokenRepo struct {
-	err error
+	err          error
+	createCalled bool
 }
 
 func (m *mockTokenRepo) Create(ctx context.Context, token *models.RefreshToken) error {
+	m.createCalled = true
 	return m.err
 }
 
@@ -73,6 +75,22 @@ func (m *mockTokenRepo) Rotate(ctx context.Context, oldTokenHash string, token *
 
 func (m *mockTokenRepo) Delete(ctx context.Context, tokenHash string) error {
 	return m.err
+}
+
+type mockTxManager struct {
+	called    bool
+	committed bool
+}
+
+func (m *mockTxManager) WithTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	m.called = true
+
+	if err := fn(ctx); err != nil {
+		return err
+	}
+
+	m.committed = true
+	return nil
 }
 
 func doRequest(router http.Handler, method, path, body string) *httptest.ResponseRecorder {

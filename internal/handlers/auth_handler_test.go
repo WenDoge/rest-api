@@ -84,7 +84,7 @@ func TestLogin(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewAuthHandler(tt.users, &mockTokenRepo{}, cfg)
+			h := NewAuthHandler(tt.users, &mockTokenRepo{}, cfg, &mockTxManager{})
 			router := gin.New()
 			router.POST("/auth/login", h.Login)
 
@@ -109,48 +109,75 @@ func TestRegister(t *testing.T) {
 	cfg := &config.Config{JWTSecret: "test-secret"}
 
 	user := &models.User{ID: "1", Email: "user@example.com"}
+	validBody := `{"email":"user@example.com", "username": "user","password":"secret"}`
 
 	tests := []struct {
 		name       string
 		body       string
 		users      *mockUserRepo
+		tokens     *mockTokenRepo
 		wantStatus int
+
+		wantTx          bool
+		wantTokenCreate bool
+		wantCommit      bool
 	}{
 		{
 			name:       "invalid json",
 			body:       `{bad json`,
 			users:      &mockUserRepo{},
+			tokens:     &mockTokenRepo{},
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name:       "success",
-			body:       `{"email":"user@example.com", "username": "user","password":"secret"}`,
-			users:      &mockUserRepo{user: user},
-			wantStatus: http.StatusCreated,
+			name:            "success",
+			body:            validBody,
+			users:           &mockUserRepo{user: user},
+			tokens:          &mockTokenRepo{},
+			wantStatus:      http.StatusCreated,
+			wantTx:          true,
+			wantTokenCreate: true,
+			wantCommit:      true,
 		},
 		{
 			name:       "user already exists",
-			body:       `{"email":"user@example.com", "username": "user","password":"secret"}`,
+			body:       validBody,
 			users:      &mockUserRepo{err: repository.ErrUserExists},
+			tokens:     &mockTokenRepo{},
 			wantStatus: http.StatusConflict,
+			wantTx:     true,
 		},
 		{
 			name:       "email already exists",
-			body:       `{"email":"user@example.com", "username": "user","password":"secret"}`,
+			body:       validBody,
 			users:      &mockUserRepo{err: repository.ErrEmailExists},
+			tokens:     &mockTokenRepo{},
 			wantStatus: http.StatusConflict,
+			wantTx:     true,
 		},
 		{
-			name:       "unhandled error",
-			body:       `{"email":"user@example.com", "username": "user","password":"secret"}`,
+			name:       "create user unhandled error",
+			body:       validBody,
 			users:      &mockUserRepo{err: errors.New("unknown error")},
+			tokens:     &mockTokenRepo{},
 			wantStatus: http.StatusInternalServerError,
+			wantTx:     true,
+		},
+		{
+			name:            "save refresh token error",
+			body:            validBody,
+			users:           &mockUserRepo{user: user},
+			tokens:          &mockTokenRepo{err: errors.New("db down")},
+			wantStatus:      http.StatusInternalServerError,
+			wantTx:          true,
+			wantTokenCreate: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewAuthHandler(tt.users, &mockTokenRepo{}, cfg)
+			tx := &mockTxManager{}
+			h := NewAuthHandler(tt.users, tt.tokens, cfg, tx)
 			router := gin.New()
 			router.POST("/auth/register", h.Register)
 
@@ -162,6 +189,23 @@ func TestRegister(t *testing.T) {
 
 			if tt.wantStatus == http.StatusCreated && !strings.Contains(w.Body.String(), "access_token") {
 				t.Errorf("body has no access_token: %s", w.Body.String())
+			}
+
+			if tx.called != tt.wantTx {
+				t.Errorf("tx called = %v, want %v", tx.called, tt.wantTx)
+			}
+
+			if tt.tokens.createCalled != tt.wantTokenCreate {
+				t.Errorf("token create called = %v, want %v", tt.tokens.createCalled, tt.wantTokenCreate)
+			}
+
+			if tx.committed != tt.wantCommit {
+				t.Errorf("tx committed = %v, want %v", tx.committed, tt.wantCommit)
+			}
+
+			hasCookie := w.Header().Get("Set-Cookie") != ""
+			if hasCookie != tt.wantCommit {
+				t.Errorf("Set-Cookie present = %v, want %v", hasCookie, tt.wantCommit)
 			}
 		})
 	}

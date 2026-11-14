@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/WenDoge/rest-api/internal/response"
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v4"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -21,6 +23,7 @@ type AuthHandler struct {
 	users  UserRepository
 	tokens TokenRepository
 	cfg    *config.Config
+	tx     TxManager
 }
 
 type LoginRequest struct {
@@ -45,11 +48,12 @@ type AuthResponse struct {
 	AccessExpiresAt time.Time `json:"access_expires_at"`
 }
 
-func NewAuthHandler(users UserRepository, tokens TokenRepository, cfg *config.Config) *AuthHandler {
+func NewAuthHandler(users UserRepository, tokens TokenRepository, cfg *config.Config, tx TxManager) *AuthHandler {
 	return &AuthHandler{
 		users:  users,
 		tokens: tokens,
 		cfg:    cfg,
+		tx:     tx,
 	}
 }
 
@@ -134,6 +138,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	}
 
 	user := &models.User{
+		ID:          uuid.NewString(),
 		Email:       request.Email,
 		Password:    string(hashedPassword),
 		Username:    request.Username,
@@ -141,28 +146,51 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		Age:         request.Age,
 	}
 
-	createdUser, err := h.users.Create(c.Request.Context(), user)
-	if err != nil {
-		if errors.Is(err, repository.ErrUserExists) {
-			response.Error(c, http.StatusConflict, "user already exists")
-			return
-		}
-
-		if errors.Is(err, repository.ErrEmailExists) {
-			response.Error(c, http.StatusConflict, "email already exists")
-			return
-		}
-		response.Error(c, http.StatusInternalServerError, "internal server error")
-		return
-	}
-
-	authTokens, err := h.generateAndSetTokens(c, createdUser)
+	authTokens, err := auth.GenerateTokens(h.cfg, user)
 	if err != nil {
 		response.Error(c, http.StatusInternalServerError, "generate tokens error")
 		return
 	}
 
-	c.JSON(http.StatusCreated, &RegisterResponse{*createdUser, *authTokens})
+	var createdUser *models.User
+
+	err = h.tx.WithTx(c.Request.Context(), func(ctx context.Context) error {
+		var err error
+		createdUser, err = h.users.Create(ctx, user)
+		if err != nil {
+			return err
+		}
+
+		return h.tokens.Create(ctx, &models.RefreshToken{
+			UserID:    createdUser.ID,
+			TokenHash: auth.HashToken(authTokens.RefreshToken),
+			ExpiresAt: authTokens.RefreshExpiresAt,
+		})
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, repository.ErrUserExists):
+			response.Error(c, http.StatusConflict, "user already exists")
+		case errors.Is(err, repository.ErrEmailExists):
+			response.Error(c, http.StatusConflict, "email already exists")
+		default:
+			log.Printf("register: %v", err)
+			response.Error(c, http.StatusInternalServerError, "internal server error")
+		}
+		return
+	}
+	SetRefreshCookie(c, h.cfg, authTokens)
+
+	c.JSON(
+		http.StatusCreated,
+		&RegisterResponse{
+			User: *createdUser,
+			AuthResponse: AuthResponse{
+				AccessToken:     authTokens.AccessToken,
+				AccessExpiresAt: authTokens.AccessExpiresAt,
+			},
+		},
+	)
 }
 
 func (h *AuthHandler) generateAndSetTokens(c *gin.Context, user *models.User) (*AuthResponse, error) {

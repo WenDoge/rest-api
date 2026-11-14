@@ -34,6 +34,7 @@ type ListUsersNavigation struct {
 
 type UserRepository struct {
 	pool *pgxpool.Pool
+	tx   *TxManager
 }
 
 type UpdateUserParams struct {
@@ -43,8 +44,8 @@ type UpdateUserParams struct {
 	Age         *int
 }
 
-func NewUserRepository(pool *pgxpool.Pool) *UserRepository {
-	return &UserRepository{pool: pool}
+func NewUserRepository(pool *pgxpool.Pool, tx *TxManager) *UserRepository {
+	return &UserRepository{pool: pool, tx: tx}
 }
 
 func (r *UserRepository) Create(ctx context.Context, user *models.User) (*models.User, error) {
@@ -57,7 +58,7 @@ func (r *UserRepository) Create(ctx context.Context, user *models.User) (*models
 		RETURNING id, username, email, description, age, created_at, updated_at
 	`
 
-	err := r.pool.QueryRow(ctx, query, user.Username, user.Email, user.Password, user.Description, user.Age).
+	err := conn(ctx, r.pool).QueryRow(ctx, query, user.Username, user.Email, user.Password, user.Description, user.Age).
 		Scan(
 			&user.ID,
 			&user.Username,
@@ -95,7 +96,7 @@ func (r *UserRepository) GetByEmail(ctx context.Context, email string) (*models.
 	`
 	var user models.User
 
-	err := r.pool.QueryRow(ctx, query, email).Scan(
+	err := conn(ctx, r.pool).QueryRow(ctx, query, email).Scan(
 		&user.ID,
 		&user.Username,
 		&user.Email,
@@ -128,7 +129,7 @@ func (r *UserRepository) GetByUsername(ctx context.Context, username string) (*m
 	`
 	var user models.User
 
-	err := r.pool.QueryRow(ctx, query, username).Scan(
+	err := conn(ctx, r.pool).QueryRow(ctx, query, username).Scan(
 		&user.ID,
 		&user.Username,
 		&user.Email,
@@ -161,7 +162,7 @@ func (r *UserRepository) GetByID(ctx context.Context, id string) (*models.User, 
 	`
 	var user models.User
 
-	err := r.pool.QueryRow(ctx, query, id).Scan(
+	err := conn(ctx, r.pool).QueryRow(ctx, query, id).Scan(
 		&user.ID,
 		&user.Username,
 		&user.Email,
@@ -200,7 +201,7 @@ func (r *UserRepository) List(ctx context.Context, opts ListUsersOptions) (*[]mo
 	`
 	var total int
 
-	if err := r.pool.QueryRow(ctx, countQuery, filteredUserName).Scan(&total); err != nil {
+	if err := conn(ctx, r.pool).QueryRow(ctx, countQuery, filteredUserName).Scan(&total); err != nil {
 		return nil, total, err
 	}
 
@@ -212,7 +213,7 @@ func (r *UserRepository) List(ctx context.Context, opts ListUsersOptions) (*[]mo
 		LIMIT $2 OFFSET $3
 	`
 
-	rows, err := r.pool.Query(ctx, query, filteredUserName, opts.Navigation.Limit, opts.Navigation.Offset)
+	rows, err := conn(ctx, r.pool).Query(ctx, query, filteredUserName, opts.Navigation.Limit, opts.Navigation.Offset)
 	if err != nil {
 		return nil, total, err
 	}
@@ -260,15 +261,19 @@ func (r *UserRepository) Update(ctx context.Context, userID string, params Updat
 	RETURNING id, username, email, description, age, created_at, updated_at
 	`
 
-	err := r.pool.QueryRow(ctx, query, userID, params.Username, params.Email, params.Description, params.Age).Scan(
-		&user.ID,
-		&user.Username,
-		&user.Email,
-		&user.Description,
-		&user.Age,
-		&user.CreatedAt,
-		&user.UpdatedAt,
-	)
+	err := conn(
+		ctx,
+		r.pool,
+	).QueryRow(ctx, query, userID, params.Username, params.Email, params.Description, params.Age).
+		Scan(
+			&user.ID,
+			&user.Username,
+			&user.Email,
+			&user.Description,
+			&user.Age,
+			&user.CreatedAt,
+			&user.UpdatedAt,
+		)
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrUserNotFound
@@ -296,48 +301,42 @@ func (r *UserRepository) Delete(ctx context.Context, id string) (*models.User, e
 
 	var user models.User
 
-	query := `
-		UPDATE users
-		SET deleted_at = NOW(), updated_at = NOW()
-		WHERE id = $1 AND deleted_at IS NULL
-		RETURNING id, username, email, description, age, created_at, updated_at, deleted_at
-	`
+	err := r.tx.WithTx(ctx, func(ctx context.Context) error {
+		db := conn(ctx, r.pool)
 
-	tx, err := r.pool.Begin(ctx)
+		query := `
+			UPDATE users
+			SET deleted_at = NOW(), updated_at = NOW()
+			WHERE id = $1 AND deleted_at IS NULL
+			RETURNING id, username, email, description, age, created_at, updated_at, deleted_at
+		`
+		err := db.QueryRow(ctx, query, id).Scan(
+			&user.ID,
+			&user.Username,
+			&user.Email,
+			&user.Description,
+			&user.Age,
+			&user.CreatedAt,
+			&user.UpdatedAt,
+			&user.DeletedAt,
+		)
+
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrUserNotFound
+		}
+		if err != nil {
+			return err
+		}
+		query = `
+			DELETE FROM refresh_tokens
+			WHERE user_id = $1
+		`
+
+		_, err = db.Exec(ctx, query, id)
+
+		return err
+	})
 	if err != nil {
-		return nil, err
-	}
-
-	defer tx.Rollback(ctx)
-
-	err = tx.QueryRow(ctx, query, id).Scan(
-		&user.ID,
-		&user.Username,
-		&user.Email,
-		&user.Description,
-		&user.Age,
-		&user.CreatedAt,
-		&user.UpdatedAt,
-		&user.DeletedAt,
-	)
-
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrUserNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	query = `
-		DELETE FROM refresh_tokens
-		WHERE user_id = $1
-	`
-
-	if _, err = tx.Exec(ctx, query, id); err != nil {
-		return nil, err
-	}
-
-	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 

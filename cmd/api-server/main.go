@@ -59,11 +59,13 @@ func main() {
 		})
 	})
 
-	userRepo := repository.NewUserRepository(pool)
-	tokenRepo := repository.NewTokenRepository(pool)
+	txManager := repository.NewTxManager(pool)
+
+	userRepo := repository.NewUserRepository(pool, txManager)
+	tokenRepo := repository.NewTokenRepository(pool, txManager)
 
 	userHandler := handlers.NewUserHandler(userRepo, config)
-	authHandler := handlers.NewAuthHandler(userRepo, tokenRepo, config)
+	authHandler := handlers.NewAuthHandler(userRepo, tokenRepo, config, txManager)
 
 	authGroup := api.Group("/auth")
 	authGroup.POST("/register", authHandler.Register)

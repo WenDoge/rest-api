@@ -22,3 +22,7 @@ type TokenRepository interface {
 	Rotate(ctx context.Context, oldTokenHash string, token *models.RefreshToken) error
 	Delete(ctx context.Context, tokenHash string) error
 }
+
+type TxManager interface {
+	WithTx(ctx context.Context, fn func(ctx context.Context) error) error
+}
