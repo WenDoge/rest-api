@@ -1,21 +1,31 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/WenDoge/rest-api/internal/auth"
 	"github.com/WenDoge/rest-api/internal/config"
+	"github.com/WenDoge/rest-api/internal/models"
+	"github.com/WenDoge/rest-api/internal/repository"
 	"github.com/WenDoge/rest-api/internal/response"
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v4"
 )
 
-const UserIDKey = "user_id"
+const (
+	UserIDKey = "user_id"
 
-func AuthMiddleware(cfg *config.Config) gin.HandlerFunc {
+	userKey = "user"
+)
 
+type UserGetter interface {
+	GetByID(ctx context.Context, id string) (*models.User, error)
+}
+
+func AuthMiddleware(cfg *config.Config, users UserGetter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
 
@@ -61,9 +71,33 @@ func AuthMiddleware(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 
-		c.Set(UserIDKey, userID)
-		c.Next()
+		user, err := users.GetByID(c.Request.Context(), userID)
+		if err != nil {
+			if errors.Is(err, repository.ErrUserNotFound) {
+				response.Abort(c, http.StatusUnauthorized, "user not found")
+				return
+			}
 
+			response.Abort(c, http.StatusInternalServerError, "internal server error")
+			return
+		}
+
+		SetUser(c, user)
+		c.Next()
+	}
+}
+
+func UserFromContext(c *gin.Context) (*models.User, bool) {
+	v, exists := c.Get(userKey)
+	if !exists {
+		return nil, false
 	}
 
+	user, ok := v.(*models.User)
+	return user, ok && user != nil
+}
+
+func SetUser(c *gin.Context, user *models.User) {
+	c.Set(UserIDKey, user.ID)
+	c.Set(userKey, user)
 }

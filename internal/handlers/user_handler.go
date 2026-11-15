@@ -54,25 +54,12 @@ func NewUserHandler(users UserRepository, cfg *config.Config) *UserHandler {
 //	@Security	BearerAuth
 //	@Success	200	{object}	models.User
 //	@Failure	401	{object}	response.ErrorResponse
-//	@Failure	404	{object}	response.ErrorResponse
 //	@Failure	500	{object}	response.ErrorResponse
 //	@Router		/users/my [get]
 func (h *UserHandler) GetMe(c *gin.Context) {
-	userID := c.GetString(middleware.UserIDKey)
-	if userID == "" {
-		response.Abort(c, http.StatusUnauthorized, "unauthorized request")
-		return
-	}
-
-	user, err := h.users.GetByID(c.Request.Context(), userID)
-	if err != nil {
-
-		if errors.Is(err, repository.ErrUserNotFound) {
-			response.Abort(c, http.StatusNotFound, "invalid credentials")
-			return
-		}
-
-		response.Abort(c, http.StatusInternalServerError, "error to get user")
+	user, ok := middleware.UserFromContext(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized request")
 		return
 	}
 

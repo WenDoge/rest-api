@@ -22,47 +22,43 @@ func withUserID(userID string) gin.HandlerFunc {
 	}
 }
 
+// withUser имитирует AuthMiddleware: кладёт пользователя в контекст
+func withUser(user *models.User) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if user != nil {
+			middleware.SetUser(c, user)
+		}
+		c.Next()
+	}
+}
+
 func TestGetMe(t *testing.T) {
 	cfg := &config.Config{JWTSecret: "test-secret"}
 	user := &models.User{ID: "1", Email: "user@example.com", Username: "user"}
 
 	tests := []struct {
 		name       string
-		userID     string
-		users      *mockUserRepo
+		ctxUser    *models.User
 		wantStatus int
 	}{
 		{
 			name:       "success",
-			userID:     "1",
-			users:      &mockUserRepo{user: user},
+			ctxUser:    user,
 			wantStatus: http.StatusOK,
 		},
 		{
-			name:       "no user id in context",
-			userID:     "",
-			users:      &mockUserRepo{},
+			name:       "no user in context",
+			ctxUser:    nil,
 			wantStatus: http.StatusUnauthorized,
-		},
-		{
-			name:       "user not found",
-			userID:     "1",
-			users:      &mockUserRepo{err: repository.ErrUserNotFound},
-			wantStatus: http.StatusNotFound,
-		},
-		{
-			name:       "unhandled error",
-			userID:     "1",
-			users:      &mockUserRepo{err: errors.New("unknown error")},
-			wantStatus: http.StatusInternalServerError,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewUserHandler(tt.users, cfg)
+			users := &mockUserRepo{err: errors.New("repository must not be called")}
+			h := NewUserHandler(users, cfg)
 			router := gin.New()
-			router.Use(withUserID(tt.userID))
+			router.Use(withUser(tt.ctxUser))
 			router.GET("/users/my", h.GetMe)
 
 			w := doRequest(router, http.MethodGet, "/users/my", "")

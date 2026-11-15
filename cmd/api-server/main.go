@@ -74,7 +74,7 @@ func main() {
 	authGroup.POST("/logout", authHandler.Logout)
 
 	usersGroup := api.Group("/users")
-	usersGroup.Use(middleware.AuthMiddleware(config))
+	usersGroup.Use(middleware.AuthMiddleware(config, userRepo))
 	usersGroup.GET("", userHandler.List)
 	usersGroup.GET("/my", userHandler.GetMe)
 	usersGroup.PATCH("/my", userHandler.Update)
