@@ -24,12 +24,16 @@ func (r *TokenRepository) Create(ctx context.Context, token *models.RefreshToken
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
+	return insertRefreshToken(ctx, conn(ctx, r.pool), token)
+}
+
+func insertRefreshToken(ctx context.Context, db DBTX, token *models.RefreshToken) error {
 	query := `
-		INSERT INTO refresh_tokens (user_id, token_hash, expires_at)
-		VALUES ($1, $2, $3)
+		INSERT INTO refresh_tokens (session_id, user_id, token_hash, expires_at)
+		VALUES ($1, $2, $3, $4)
 	`
 
-	_, err := conn(ctx, r.pool).Exec(ctx, query, token.UserID, token.TokenHash, token.ExpiresAt)
+	_, err := db.Exec(ctx, query, token.SessionID, token.UserID, token.TokenHash, token.ExpiresAt)
 
 	return err
 }
@@ -46,11 +50,11 @@ func (r *TokenRepository) Rotate(
 		db := conn(ctx, r.pool)
 
 		query := `
-		DELETE FROM refresh_tokens
-		WHERE user_id = $1 AND token_hash = $2 AND expires_at > NOW()
-	`
+			DELETE FROM refresh_tokens
+			WHERE user_id = $1 AND session_id = $2 AND token_hash = $3 AND expires_at > NOW()
+		`
 
-		commandTag, err := db.Exec(ctx, query, token.UserID, oldTokenHash)
+		commandTag, err := db.Exec(ctx, query, token.UserID, token.SessionID, oldTokenHash)
 		if err != nil {
 			return err
 		}
@@ -59,33 +63,20 @@ func (r *TokenRepository) Rotate(
 			return ErrTokenNotFound
 		}
 
-		query = `
-		INSERT INTO refresh_tokens (user_id, token_hash, expires_at)
-		VALUES ($1, $2, $3)
-
-	`
-
-		_, err = db.Exec(ctx, query, token.UserID, token.TokenHash, token.ExpiresAt)
-		return err
+		return insertRefreshToken(ctx, db, token)
 	})
 }
 
-func (r *TokenRepository) Delete(ctx context.Context, tokenHash string) error {
+func (r *TokenRepository) DeleteSession(ctx context.Context, userID, sessionID string) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	query := `
 		DELETE FROM refresh_tokens
-		WHERE token_hash = $1
+		WHERE user_id = $1 AND session_id = $2
 	`
-	commandTag, err := conn(ctx, r.pool).Exec(ctx, query, tokenHash)
-	if err != nil {
-		return err
-	}
 
-	if commandTag.RowsAffected() == 0 {
-		return ErrTokenNotFound
-	}
+	_, err := conn(ctx, r.pool).Exec(ctx, query, userID, sessionID)
 
-	return nil
+	return err
 }

@@ -20,7 +20,7 @@ type UserRepository interface {
 type TokenRepository interface {
 	Create(ctx context.Context, token *models.RefreshToken) error
 	Rotate(ctx context.Context, oldTokenHash string, token *models.RefreshToken) error
-	Delete(ctx context.Context, tokenHash string) error
+	DeleteSession(ctx context.Context, userID, sessionID string) error
 }
 
 type TxManager interface {

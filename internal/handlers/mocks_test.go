@@ -60,8 +60,9 @@ func (m *mockUserRepo) Update(
 }
 
 type mockTokenRepo struct {
-	err          error
-	createCalled bool
+	err            error
+	createCalled   bool
+	deletedSession *deletedSession
 }
 
 func (m *mockTokenRepo) Create(ctx context.Context, token *models.RefreshToken) error {
@@ -73,8 +74,14 @@ func (m *mockTokenRepo) Rotate(ctx context.Context, oldTokenHash string, token *
 	return m.err
 }
 
-func (m *mockTokenRepo) Delete(ctx context.Context, tokenHash string) error {
+func (m *mockTokenRepo) DeleteSession(ctx context.Context, userID, sessionID string) error {
+	m.deletedSession = &deletedSession{userID: userID, sessionID: sessionID}
 	return m.err
+}
+
+type deletedSession struct {
+	userID    string
+	sessionID string
 }
 
 type mockTxManager struct {

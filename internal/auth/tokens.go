@@ -19,7 +19,9 @@ type TokenPair struct {
 	RefreshExpiresAt time.Time `json:"-"`
 }
 
-func GenerateTokens(cfg *config.Config, user *models.User) (*TokenPair, error) {
+const ClaimSessionID = "session_id"
+
+func GenerateTokens(cfg *config.Config, user *models.User, sessionID string) (*TokenPair, error) {
 	accessExpiresAt := time.Now().Add(cfg.AccessTTL)
 	refreshExpiresAt := time.Now().Add(cfg.RefreshTTL)
 
@@ -39,11 +41,12 @@ func GenerateTokens(cfg *config.Config, user *models.User) (*TokenPair, error) {
 	}
 
 	refreshClaims := jwt.MapClaims{
-		"jti":     uuid.NewString(),
-		"type":    "refresh",
-		"user_id": user.ID,
-		"email":   user.Email,
-		"exp":     refreshExpiresAt.Unix(),
+		ClaimSessionID: sessionID,
+		"jti":          uuid.NewString(),
+		"type":         "refresh",
+		"user_id":      user.ID,
+		"email":        user.Email,
+		"exp":          refreshExpiresAt.Unix(),
 	}
 
 	refreshToken := jwt.NewWithClaims(jwt.SigningMethodHS256, refreshClaims)
@@ -62,12 +65,24 @@ func GenerateTokens(cfg *config.Config, user *models.User) (*TokenPair, error) {
 }
 
 func ParseJWT(cfg *config.Config, tokenString string) (*jwt.Token, error) {
-	return jwt.Parse(tokenString, func(token *jwt.Token) (any, error) {
+	return jwt.Parse(tokenString, keyFunc(cfg))
+}
+
+// ParseJWTIgnoreExpiry проверяет подпись и алгоритм, но не срок действия (exp, nbf).
+// Нужна для logout: старая cookie могла истечь, а сессия, выросшая из неё
+// через refresh, ещё жива, и её всё равно нужно завершить.
+func ParseJWTIgnoreExpiry(cfg *config.Config, tokenString string) (*jwt.Token, error) {
+	parser := jwt.Parser{SkipClaimsValidation: true}
+	return parser.Parse(tokenString, keyFunc(cfg))
+}
+
+func keyFunc(cfg *config.Config) jwt.Keyfunc {
+	return func(token *jwt.Token) (any, error) {
 		if token.Method.Alg() != jwt.SigningMethodHS256.Alg() {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
 		return []byte(cfg.JWTSecret), nil
-	})
+	}
 }
 
 func HashToken(token string) string {

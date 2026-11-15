@@ -68,7 +68,7 @@ const docTemplate = `{
         },
         "/auth/logout": {
             "post": {
-                "description": "Refresh-токен берётся из httpOnly-cookie \"refresh_token\"",
+                "description": "Refresh-токен берётся из httpOnly-cookie \"refresh_token\".\nЗавершается вся сессия: токены, выданные взамен этого через refresh, тоже перестают работать.",
                 "produces": [
                     "application/json"
                 ],

@@ -22,7 +22,7 @@ func TestGenerateTokens(t *testing.T) {
 	cfg := testConfig("test-secret")
 	user := &models.User{ID: "userID", Email: "email@email.com"}
 
-	tokens, err := GenerateTokens(cfg, user)
+	tokens, err := GenerateTokens(cfg, user, "session-1")
 	if err != nil {
 		t.Fatalf("GenerateTokens: %v", err)
 	}
@@ -81,7 +81,49 @@ func TestGenerateTokens(t *testing.T) {
 				t.Errorf("email = %v, want email@email.com", refreshClaims["email"])
 			}
 		})
+
+		t.Run("session_id from argument", func(t *testing.T) {
+			if refreshClaims[ClaimSessionID] != "session-1" {
+				t.Errorf("session_id = %v, want session-1", refreshClaims[ClaimSessionID])
+			}
+		})
 	})
+}
+
+func TestParseJWTIgnoreExpiry(t *testing.T) {
+	cfg := testConfig("test-secret")
+	expired := time.Now().Add(-time.Hour).Unix()
+
+	tests := []struct {
+		name    string
+		token   string
+		wantErr bool
+	}{
+		{
+			name:  "expired but correctly signed",
+			token: signToken(t, jwt.SigningMethodHS256, cfg.JWTSecret, jwt.MapClaims{"exp": expired}),
+		},
+		{
+			name:    "wrong secret",
+			token:   signToken(t, jwt.SigningMethodHS256, "other-secret", jwt.MapClaims{"exp": expired}),
+			wantErr: true,
+		},
+		{
+			name:    "HS512 instead of HS256",
+			token:   signToken(t, jwt.SigningMethodHS512, cfg.JWTSecret, jwt.MapClaims{"exp": expired}),
+			wantErr: true,
+		},
+		{name: "garbage", token: "notJWT", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseJWTIgnoreExpiry(cfg, tt.token)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
 }
 
 func TestParseJWT(t *testing.T) {
@@ -91,12 +133,12 @@ func TestParseJWT(t *testing.T) {
 	unexpired := time.Now().Add(time.Hour).Unix()
 	expired := time.Now().Add(-time.Minute).Unix()
 
-	tokens, err := GenerateTokens(cfg, &models.User{ID: "user-A", Email: "mail@mail.com"})
+	tokens, err := GenerateTokens(cfg, &models.User{ID: "user-A", Email: "mail@mail.com"}, "session-1")
 	if err != nil {
 		t.Fatalf("GenerateTokens: %v", err)
 	}
 
-	otherTokens, err := GenerateTokens(otherCfg, &models.User{ID: "user-A", Email: "mail@mail.com"})
+	otherTokens, err := GenerateTokens(otherCfg, &models.User{ID: "user-A", Email: "mail@mail.com"}, "session-1")
 	if err != nil {
 		t.Fatalf("GenerateTokens(otherCfg): %v", err)
 	}

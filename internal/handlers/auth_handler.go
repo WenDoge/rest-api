@@ -153,7 +153,9 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		Age:         request.Age,
 	}
 
-	authTokens, err := auth.GenerateTokens(h.cfg, user)
+	sessionID := uuid.NewString()
+
+	authTokens, err := auth.GenerateTokens(h.cfg, user, sessionID)
 	if err != nil {
 		response.Error(c, http.StatusInternalServerError, "generate tokens error")
 		return
@@ -169,6 +171,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		}
 
 		return h.tokens.Create(ctx, &models.RefreshToken{
+			SessionID: sessionID,
 			UserID:    createdUser.ID,
 			TokenHash: auth.HashToken(authTokens.RefreshToken),
 			ExpiresAt: authTokens.RefreshExpiresAt,
@@ -201,12 +204,15 @@ func (h *AuthHandler) Register(c *gin.Context) {
 }
 
 func (h *AuthHandler) generateAndSetTokens(c *gin.Context, user *models.User) (*AuthResponse, error) {
-	tokens, err := auth.GenerateTokens(h.cfg, user)
+	sessionID := uuid.NewString()
+
+	tokens, err := auth.GenerateTokens(h.cfg, user, sessionID)
 	if err != nil {
 		return nil, err
 	}
 
 	refreshToken := &models.RefreshToken{
+		SessionID: sessionID,
 		UserID:    user.ID,
 		TokenHash: auth.HashToken(tokens.RefreshToken),
 		ExpiresAt: tokens.RefreshExpiresAt,
@@ -271,6 +277,12 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 		return
 	}
 
+	sessionID, ok := claims[auth.ClaimSessionID].(string)
+	if !ok || sessionID == "" {
+		response.Abort(c, http.StatusUnauthorized, "invalid token payload")
+		return
+	}
+
 	user, err := h.users.GetByID(c.Request.Context(), userID)
 	if err != nil {
 
@@ -283,13 +295,14 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 		return
 	}
 
-	tokens, err := auth.GenerateTokens(h.cfg, user)
+	tokens, err := auth.GenerateTokens(h.cfg, user, sessionID)
 	if err != nil {
 		response.Abort(c, http.StatusInternalServerError, "error generating tokens")
 		return
 	}
 
 	refreshToken := &models.RefreshToken{
+		SessionID: sessionID,
 		UserID:    user.ID,
 		TokenHash: auth.HashToken(tokens.RefreshToken),
 		ExpiresAt: tokens.RefreshExpiresAt,
@@ -319,7 +332,8 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 //	@Tags			auth
 //	@Produce		json
 //
-//	@Description	Refresh-токен берётся из httpOnly-cookie "refresh_token"
+//	@Description	Refresh-токен берётся из httpOnly-cookie "refresh_token".
+//	@Description	Завершается вся сессия: токены, выданные взамен этого через refresh, тоже перестают работать.
 //	@Success		204	"No Content"
 //
 //	@Failure		401	{object}	response.ErrorResponse
@@ -332,8 +346,17 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		return
 	}
 
-	err = h.tokens.Delete(c.Request.Context(), auth.HashToken(refreshTokenString))
-	if err != nil && !errors.Is(err, repository.ErrTokenNotFound) {
+	userID, sessionID, ok := h.sessionFromRefreshToken(refreshTokenString)
+	if !ok {
+		// токен поддельный или чужого формата: удалять нечего, но cookie чистим
+		ClearRefreshCookie(c, h.cfg)
+		c.Status(http.StatusNoContent)
+		return
+	}
+
+	err = h.tokens.DeleteSession(c.Request.Context(), userID, sessionID)
+	if err != nil {
+		log.Printf("logout: delete session: %v", err)
 		response.Error(c, http.StatusInternalServerError, "internal server error")
 		return
 	}
@@ -341,4 +364,24 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	ClearRefreshCookie(c, h.cfg)
 
 	c.Status(http.StatusNoContent)
+}
+
+func (h *AuthHandler) sessionFromRefreshToken(tokenString string) (userID, sessionID string, ok bool) {
+	token, err := auth.ParseJWTIgnoreExpiry(h.cfg, tokenString)
+	if err != nil || !token.Valid {
+		return "", "", false
+	}
+
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok || claims["type"] != "refresh" {
+		return "", "", false
+	}
+
+	userID, _ = claims["user_id"].(string)
+	sessionID, _ = claims[auth.ClaimSessionID].(string)
+	if userID == "" || sessionID == "" {
+		return "", "", false
+	}
+
+	return userID, sessionID, true
 }
