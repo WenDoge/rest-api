@@ -311,7 +311,6 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 	err = h.tokens.Rotate(c.Request.Context(), auth.HashToken(refreshTokenString), refreshToken)
 
 	if errors.Is(err, repository.ErrTokenNotFound) {
-		ClearRefreshCookie(c, h.cfg)
 		response.Abort(c, http.StatusUnauthorized, "refresh token revoked")
 		return
 	}

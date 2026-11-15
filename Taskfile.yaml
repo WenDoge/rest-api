@@ -6,7 +6,7 @@ tasks:
   docker:
     cmds:
       # - docker compose up
-      - docker compose up -d
+      - docker compose run --rm migrate
       - go run ./cmd/api-server
   server:
     cmds:
