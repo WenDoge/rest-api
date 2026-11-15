@@ -35,7 +35,7 @@ func GenerateTokens(cfg *config.Config, user *models.User) (*TokenPair, error) {
 
 	accessTokenString, err := accessToken.SignedString([]byte(cfg.JWTSecret))
 	if err != nil {
-		return nil, fmt.Errorf("Failed to generate accessToken")
+		return nil, fmt.Errorf("Failed to generate accessToken %w", err)
 	}
 
 	refreshClaims := jwt.MapClaims{
@@ -50,7 +50,7 @@ func GenerateTokens(cfg *config.Config, user *models.User) (*TokenPair, error) {
 
 	refreshTokenString, err := refreshToken.SignedString([]byte(cfg.JWTSecret))
 	if err != nil {
-		return nil, fmt.Errorf("Failed to generate refreshToken")
+		return nil, fmt.Errorf("Failed to generate refreshToken %w", err)
 	}
 
 	return &TokenPair{

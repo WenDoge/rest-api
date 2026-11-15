@@ -154,6 +154,11 @@ func (h *UserHandler) Update(c *gin.Context) {
 		return
 	}
 
+	if request.Age == nil && request.Description == nil && request.Email == nil && request.Username == nil {
+		response.Error(c, http.StatusBadRequest, "empty update request")
+		return
+	}
+
 	userID := c.GetString(middleware.UserIDKey)
 
 	if userID == "" {

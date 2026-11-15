@@ -48,17 +48,24 @@ func NewUserRepository(pool *pgxpool.Pool, tx *TxManager) *UserRepository {
 	return &UserRepository{pool: pool, tx: tx}
 }
 
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
 func (r *UserRepository) Create(ctx context.Context, user *models.User) (*models.User, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	query := `
-		INSERT INTO users (username, email, password, description, age)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO users (id, username, email, password, description, age)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, username, email, description, age, created_at, updated_at
 	`
 
-	err := conn(ctx, r.pool).QueryRow(ctx, query, user.Username, user.Email, user.Password, user.Description, user.Age).
+	err := conn(
+		ctx,
+		r.pool,
+	).QueryRow(ctx, query, user.ID, user.Username, normalizeEmail(user.Email), user.Password, user.Description, user.Age).
 		Scan(
 			&user.ID,
 			&user.Username,
@@ -96,7 +103,7 @@ func (r *UserRepository) GetByEmail(ctx context.Context, email string) (*models.
 	`
 	var user models.User
 
-	err := conn(ctx, r.pool).QueryRow(ctx, query, email).Scan(
+	err := conn(ctx, r.pool).QueryRow(ctx, query, normalizeEmail(email)).Scan(
 		&user.ID,
 		&user.Username,
 		&user.Email,
@@ -254,6 +261,13 @@ func (r *UserRepository) Update(ctx context.Context, userID string, params Updat
 
 	var user models.User
 
+	// новый указатель, чтобы не менять строку вызывающего кода
+	var email *string
+	if params.Email != nil {
+		normalized := normalizeEmail(*params.Email)
+		email = &normalized
+	}
+
 	query := `
 	UPDATE users
 	SET username = COALESCE($2, username), email = COALESCE($3, email), description = COALESCE($4, description), age = COALESCE($5,age), updated_at = NOW()
@@ -264,7 +278,7 @@ func (r *UserRepository) Update(ctx context.Context, userID string, params Updat
 	err := conn(
 		ctx,
 		r.pool,
-	).QueryRow(ctx, query, userID, params.Username, params.Email, params.Description, params.Age).
+	).QueryRow(ctx, query, userID, params.Username, email, params.Description, params.Age).
 		Scan(
 			&user.ID,
 			&user.Username,

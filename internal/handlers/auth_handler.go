@@ -130,7 +130,14 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(request.Password), bcrypt.DefaultCost)
+	requestPass := []byte(request.Password)
+
+	if len(requestPass) > 70 {
+		response.Error(c, http.StatusBadRequest, "password length limit")
+		return
+	}
+
+	hashedPassword, err := bcrypt.GenerateFromPassword(requestPass, bcrypt.DefaultCost)
 	if err != nil {
 		log.Printf("register: hash password: %v", err)
 		response.Error(c, http.StatusInternalServerError, "internal server error")
